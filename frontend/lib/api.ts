@@ -159,7 +159,7 @@ type AuthResponse = {
   email_verified?: boolean;
 };
 
-export type ApiFailure = Error & { code?: string; fields?: Record<string, unknown> };
+export type ApiFailure = Error & { code?: string; status?: number; fields?: Record<string, unknown> };
 
 type FatwaResponse = { results: Fatwa[]; count: number };
 
@@ -191,6 +191,11 @@ function apiUrl(path: string) {
   return `${origin}/api/v1${cleanPath}`;
 }
 
+
+/** Streaming endpoint for the AI library assistant (Server-Sent Events). */
+export function assistantChatUrl() {
+  return apiUrl('/assistant/chat/');
+}
 
 async function getJson<T>(path: string): Promise<T | null> {
   try {
@@ -270,6 +275,20 @@ async function refreshAccessToken() {
   return data.access;
 }
 
+// Refresh tokens rotate and the old one is blacklisted, so parallel requests
+// that all hit 401 must share a single refresh. Otherwise every refresh after
+// the first uses a blacklisted token, fails, and signs the user out.
+let pendingRefresh: Promise<string | null> | null = null;
+
+function refreshAccessTokenOnce() {
+  pendingRefresh ??= refreshAccessToken()
+    .catch(() => null)
+    .finally(() => {
+      pendingRefresh = null;
+    });
+  return pendingRefresh;
+}
+
 async function clientRequest<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
   const token = storedAccessToken();
   const response = await fetch(apiUrl(path), {
@@ -278,7 +297,7 @@ async function clientRequest<T>(path: string, init: RequestInit = {}, retry = tr
   });
 
   if (response.status === 401 && retry && storedRefreshToken()) {
-    const access = await refreshAccessToken();
+    const access = await refreshAccessTokenOnce();
     if (access) return clientRequest<T>(path, init, false);
   }
 
@@ -302,6 +321,7 @@ async function clientRequest<T>(path: string, init: RequestInit = {}, retry = tr
           : `Request failed (${response.status}). Please try again.`,
     ) as ApiFailure;
     failure.code = typeof body.code === 'string' ? body.code : undefined;
+    failure.status = response.status;
     failure.fields = body;
     throw failure;
   }
@@ -544,7 +564,7 @@ export function isLocale(value: string): value is Locale {
 }
 
 export async function getFatwas(
-  locale: Locale,
+  locale: Locale | '',
   query = '',
   category = '',
   methodology = '',
@@ -552,7 +572,8 @@ export async function getFatwas(
   pageSize = 6,
   page = 1,
 ) {
-  const params = new URLSearchParams({ page_size: String(pageSize), page: String(page), language: locale });
+  const params = new URLSearchParams({ page_size: String(pageSize), page: String(page) });
+  if (locale) params.set('language', locale);
   if (query) params.set('q', query);
   if (category) params.set('category', category);
   if (methodology) params.set('methodology', methodology);
@@ -560,8 +581,28 @@ export async function getFatwas(
   return getJson<FatwaResponse>(`/fatwas/?${params.toString()}`);
 }
 
+/**
+ * Prefer the reader's language, but fall back to the answer's own language so
+ * switching locale on a detail page never turns into a 404.
+ */
 export async function getFatwa(locale: Locale, id: string) {
-  return getJson<{ fatwa: Fatwa }>(`/fatwas/${id}/?language=${locale}`);
+  const localised = await getJson<{ fatwa: Fatwa }>(`/fatwas/${id}/?language=${locale}`);
+  if (localised) return localised;
+  return getJson<{ fatwa: Fatwa }>(`/fatwas/${id}/`);
+}
+
+/** Library-wide figures for the home page. Missing data renders as null. */
+export async function getSiteStats() {
+  const [fatwas, scholars, categories] = await Promise.all([
+    getFatwas('', '', '', '', '', 1),
+    getScholars(),
+    getCategories(),
+  ]);
+  return {
+    fatwas: fatwas ? fatwas.count : null,
+    scholars: scholars ? scholars.results.length : null,
+    categories: categories ? categories.results.length : null,
+  };
 }
 
 export async function getCategories() {

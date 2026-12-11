@@ -4,6 +4,7 @@ import logging
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.cache import cache
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
@@ -28,6 +29,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from accounts.models import EmailVerificationToken, ScholarProfile, UserProfile
+from fatwas.cache import LIST_TIMEOUT, invalidate_public_fatwas, list_cache_key
 from .serializers import (
     AnswerActionSerializer,
     AssignmentSerializer,
@@ -74,8 +76,6 @@ from .permissions import (
     is_moderator,
     is_verified_scholar,
 )
-from django.utils.decorators import method_decorator
-from django.views.decorators.cache import cache_page
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -96,6 +96,15 @@ def public_publications_queryset():
         'approved_revision__methodology',
         'approved_revision__created_by__userprofile',
     )
+
+
+def withdraw_publications(question):
+    # QuerySet.update() does not send post_save, so invalidate explicitly.
+    withdrawn = Publication.objects.filter(answer__question=question, visibility='public').update(
+        visibility='withdrawn', withdrawn_at=timezone.now()
+    )
+    if withdrawn:
+        transaction.on_commit(invalidate_public_fatwas)
 
 
 def profile_for(user):
@@ -515,9 +524,7 @@ class QuestionDetailAPIView(APIView):
         question.status = 'withdrawn'
         question.withdrawn_at = timezone.now()
         question.save(update_fields=('status', 'withdrawn_at', 'updated_at'))
-        Publication.objects.filter(answer__question=question, visibility='public').update(
-            visibility='withdrawn', withdrawn_at=timezone.now()
-        )
+        withdraw_publications(question)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def post(self, request, pk, *args, **kwargs):
@@ -561,9 +568,7 @@ class QuestionDetailAPIView(APIView):
             question.status = 'withdrawn'
             question.withdrawn_at = timezone.now()
             question.save(update_fields=('status', 'withdrawn_at', 'updated_at'))
-            Publication.objects.filter(answer__question=question, visibility='public').update(
-                visibility='withdrawn', withdrawn_at=timezone.now()
-            )
+            withdraw_publications(question)
         elif action == 'change_consent':
             if question.status in ('answered', 'withdrawn'):
                 return Response({'detail': 'Consent cannot be changed at this stage.'}, status=403)
@@ -586,8 +591,15 @@ class QuestionDetailAPIView(APIView):
             question.save(update_fields=('is_public', 'public_title', 'public_body', 'updated_at'))
         elif action == 'clarify':
             self.require_object_permission(request, question, IsClarificationParticipant)
-            if question.status in ('withdrawn', 'answered', 'rejected'):
-                return Response({'detail': 'This question is closed.'}, status=409)
+            # Clarification is a conversation with the assigned team, so it only
+            # makes sense once a scholar is working on the question. Allowing it
+            # earlier moved draft/submitted questions into a state that neither
+            # the asker nor the moderation queue could leave.
+            if question.status not in ('assigned', 'in_progress', 'needs_clarification'):
+                return Response(
+                    {'detail': 'Clarifications are only possible while a scholar is working on this question.', 'code': 'workflow_conflict'},
+                    status=409,
+                )
             body = data.get('body', '').strip()
             if not body:
                 return Response({'detail': 'A clarification message is required.'}, status=400)
@@ -596,8 +608,16 @@ class QuestionDetailAPIView(APIView):
                 author=request.user,
                 body=body,
             )
-            question.status = 'needs_clarification'
+            # The team asking puts the question on hold; the asker replying
+            # hands it back to the scholar.
+            question.status = (
+                'in_progress' if request.user.id == question.owner_id else 'needs_clarification'
+            )
             question.save(update_fields=('status', 'updated_at'))
+            # The prefetched clarifications predate the message just created.
+            question = Question.objects.select_related('category').prefetch_related(
+                'clarifications'
+            ).get(pk=question.pk)
 
         return Response({'question': QuestionSerializer(question, context={'request': request}).data})
 
@@ -629,12 +649,17 @@ class PublicFatwaListAPIView(APIView):
             publications = publications.filter(approved_revision__created_by_id=scholar_id)
         return publications
 
-    @method_decorator(cache_page(60 * 5))
     def get(self, request, *args, **kwargs):
+        key = list_cache_key(request.get_full_path())
+        cached = cache.get(key)
+        if cached is not None:
+            return Response(cached)
         paginator = PublicPageNumberPagination()
         page = paginator.paginate_queryset(self.get_queryset(request), request, view=self)
         data = PublicFatwaSerializer(page, many=True).data
-        return paginator.get_paginated_response(data)
+        response = paginator.get_paginated_response(data)
+        cache.set(key, response.data, LIST_TIMEOUT)
+        return response
 
 
 class PublicFatwaDetailAPIView(APIView):

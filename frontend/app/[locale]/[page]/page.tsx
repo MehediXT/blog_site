@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Footer, Header } from '../../../components/site';
+import { ArrowRight } from '../../../components/icons';
+import { PageShell } from '../../../components/site';
 import { isLocale, type Locale } from '../../../lib/api';
 
 type Section = { title: string; body: string; points?: string[] };
@@ -158,9 +159,7 @@ export default async function InformationPage({ params }: Props) {
   const isContact = page === 'contact';
 
   return (
-    <div className="site-shell" lang={locale}>
-      <Header locale={locale} />
-      <main className="information-page">
+    <PageShell locale={locale} className="information-page">
         <header className="information-hero">
           <p className="section-kicker">{pageContent.kicker}</p>
           <h1>{pageContent.title}</h1>
@@ -184,10 +183,8 @@ export default async function InformationPage({ params }: Props) {
         </div>
         <section className="information-cta">
           <div><p className="section-kicker">{isContact ? (locale === 'bn' ? 'প্রশ্ন আছে?' : 'Need help?') : (locale === 'bn' ? 'আরও জানুন' : 'Continue exploring')}</p><h2>{isContact ? (locale === 'bn' ? 'প্রকাশিত উত্তর নিয়ে উদ্বিগ্ন?' : 'Concerned about an answer?') : (locale === 'bn' ? 'পর্যালোচিত উত্তর পড়ুন।' : 'Read reviewed answers.')}</h2></div>
-          <Link className="button" href={`/${locale}/fatwas`}>{locale === 'bn' ? 'ফতোয়া লাইব্রেরি' : 'Fatwa library'} →</Link>
+          <Link className="button" href={`/${locale}/fatwas`}>{locale === 'bn' ? 'ফতোয়া লাইব্রেরি' : 'Fatwa library'} <ArrowRight size={16} /></Link>
         </section>
-      </main>
-      <Footer locale={locale} />
-    </div>
+    </PageShell>
   );
 }

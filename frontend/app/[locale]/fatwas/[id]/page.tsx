@@ -1,8 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Footer, Header, text } from '../../../../components/site';
 import { FatwaActions } from '../../../../components/fatwa-actions';
+import { ArrowRight, ClockIcon, GlobeIcon, ShieldIcon } from '../../../../components/icons';
+import { formatDate, humanize, initials, languageName, PageShell, readingMinutes, text } from '../../../../components/site';
 import { getFatwa, isLocale, type Locale } from '../../../../lib/api';
 
 type Props = { params: Promise<{ locale: string; id: string }> };
@@ -16,9 +17,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: data.fatwa.title,
     description,
-    alternates: { canonical: `/${rawLocale}/fatwas/${id}` },
-    openGraph: { title: data.fatwa.title, description, images: [] },
-    twitter: { card: 'summary', title: data.fatwa.title, description, images: [] },
+    alternates: { canonical: `/${data.fatwa.language === 'en' ? 'en' : 'bn'}/fatwas/${id}` },
+    openGraph: { type: 'article', title: data.fatwa.title, description, publishedTime: data.fatwa.published_at || undefined, authors: [data.fatwa.scholar.name] },
+    twitter: { card: 'summary_large_image', title: data.fatwa.title, description },
   };
 }
 
@@ -30,40 +31,101 @@ export default async function FatwaDetail({ params }: Props) {
   if (!data?.fatwa) notFound();
   const fatwa = data.fatwa;
   const t = text(locale);
-  const references = Array.isArray(fatwa.references) ? fatwa.references : [fatwa.references];
-  const published = fatwa.published_at
-    ? new Intl.DateTimeFormat(locale === 'bn' ? 'bn-BD' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(fatwa.published_at))
-    : null;
   const isBangla = locale === 'bn';
+  const references = (Array.isArray(fatwa.references) ? fatwa.references : [fatwa.references]).filter(Boolean);
+  const minutes = readingMinutes(`${fatwa.question} ${fatwa.answer}`, locale);
+  const otherLanguage = fatwa.language !== locale;
+
+  // QAPage structured data lets search engines show the reviewed answer.
+  const structuredData = {
+    '@context': 'https://schema.org',
+    '@type': 'QAPage',
+    mainEntity: {
+      '@type': 'Question',
+      name: fatwa.title,
+      text: fatwa.question,
+      answerCount: 1,
+      datePublished: fatwa.published_at || undefined,
+      inLanguage: fatwa.language,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: fatwa.answer,
+        datePublished: fatwa.published_at || undefined,
+        author: { '@type': 'Person', name: fatwa.scholar.name },
+      },
+    },
+  };
 
   return (
-    <div className="site-shell" lang={locale}>
-      <Header locale={locale} />
-      <main className="detail-page">
-        <Link className="back-link" href={`/${locale}/fatwas`}>← {t.back}</Link>
-        <article className="fatwa-detail">
-          <div className="detail-meta"><span className="review-badge">✓ {t.published}</span><span>{fatwa.methodology || (isBangla ? 'সাধারণ পদ্ধতি' : 'General methodology')}</span></div>
-          <h1>{fatwa.title}</h1>
-          <div className="detail-byline"><div className="directory-avatar">{fatwa.scholar.name.slice(0, 1)}</div><div><span>{t.scholar}</span><strong>{fatwa.scholar.name}</strong></div>{published ? <div><span>{isBangla ? 'প্রকাশিত' : 'Published'}</span><time dateTime={fatwa.published_at || undefined}>{published}</time></div> : null}</div>
-          <section className="question-block">
-            <p className="section-kicker">{isBangla ? 'প্রশ্ন' : 'Question'}</p>
+    <PageShell locale={locale} className="detail-page">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, '\\u003c') }} />
+
+      <nav className="breadcrumbs" aria-label={isBangla ? 'অবস্থান' : 'Breadcrumb'}>
+        <Link href={`/${locale}`}>{isBangla ? 'প্রচ্ছদ' : 'Home'}</Link>
+        <span aria-hidden="true">/</span>
+        <Link href={`/${locale}/fatwas`}>{t.library}</Link>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">{fatwa.title}</span>
+      </nav>
+
+      <div className="detail-layout">
+        <article className="fatwa-detail" lang={fatwa.language}>
+          <header className="detail-header">
+            <div className="detail-meta">
+              <span className="chip chip-success"><ShieldIcon size={14} />{t.published}</span>
+              {fatwa.methodology ? <span className="chip">{humanize(fatwa.methodology)}</span> : null}
+              <span className="detail-meta-item"><ClockIcon size={14} />{isBangla ? `${minutes} মিনিট পড়া` : `${minutes} min read`}</span>
+            </div>
+            <h1>{fatwa.title}</h1>
+            {otherLanguage ? (
+              <p className="language-notice" lang={locale}><GlobeIcon size={16} />{isBangla ? `এই উত্তরটি ${languageName(fatwa.language, locale)} ভাষায় প্রকাশিত।` : `This answer is published in ${languageName(fatwa.language, locale)}.`}</p>
+            ) : null}
+          </header>
+
+          <section className="question-block" aria-labelledby="question-heading">
+            <p className="section-kicker" id="question-heading">{isBangla ? 'প্রশ্ন' : 'Question'}</p>
             <p>{fatwa.question}</p>
           </section>
-          <section className="answer-block">
-            <p className="section-kicker">{isBangla ? 'পর্যালোচিত উত্তর' : 'Reviewed answer'}</p>
+
+          <section className="answer-block" aria-labelledby="answer-heading">
+            <p className="section-kicker" id="answer-heading">{isBangla ? 'পর্যালোচিত উত্তর' : 'Reviewed answer'}</p>
             <div className="rich-copy">{fatwa.answer}</div>
           </section>
-          {references.length && references[0] ? (
-            <section className="references">
-              <p className="section-kicker">{t.references}</p>
-              <ul>{references.map((reference, index) => <li key={`${reference}-${index}`}>{reference}</li>)}</ul>
+
+          {references.length ? (
+            <section className="references" aria-labelledby="references-heading">
+              <h2 id="references-heading">{t.references}</h2>
+              <ol>{references.map((reference, index) => <li key={`${reference}-${index}`}>{reference}</li>)}</ol>
             </section>
           ) : null}
-          <div className="detail-footer"><span>✓ {isBangla ? 'প্রকাশের আগে স্বতন্ত্রভাবে পর্যালোচিত' : 'Independently reviewed before publication'}</span><Link href={`/${locale}/methodology`}>{isBangla ? 'পদ্ধতি জানুন' : 'How review works'} →</Link></div>
-          <FatwaActions publicationId={fatwa.id} locale={locale} />
         </article>
-      </main>
-      <Footer locale={locale} />
-    </div>
+
+        <aside className="detail-aside">
+          <div className="aside-card">
+            <p className="aside-label">{t.scholar}</p>
+            <Link className="aside-scholar" href={`/${locale}/scholars/${fatwa.scholar.id}`}>
+              <span className="avatar avatar-lg" aria-hidden="true">{initials(fatwa.scholar.name)}</span>
+              <span><strong>{fatwa.scholar.name}</strong><small>{isBangla ? 'প্রোফাইল দেখুন' : 'View profile'}</small></span>
+            </Link>
+            {fatwa.published_at ? (
+              <dl className="aside-facts">
+                <div><dt>{isBangla ? 'প্রকাশিত' : 'Published'}</dt><dd><time dateTime={fatwa.published_at}>{formatDate(fatwa.published_at, locale, 'long')}</time></dd></div>
+                <div><dt>{isBangla ? 'ভাষা' : 'Language'}</dt><dd>{languageName(fatwa.language, locale)}</dd></div>
+              </dl>
+            ) : null}
+            <FatwaActions publicationId={fatwa.id} locale={locale} />
+          </div>
+          <div className="aside-card aside-assurance">
+            <ShieldIcon size={20} />
+            <p>{isBangla ? 'প্রকাশের আগে ভিন্ন একজন যোগ্য আলেম এই উত্তরটি স্বতন্ত্রভাবে পর্যালোচনা করেছেন।' : 'A different qualified scholar independently reviewed this answer before it was published.'}</p>
+            <Link className="text-link" href={`/${locale}/methodology`}>{isBangla ? 'পদ্ধতি জানুন' : 'How review works'} <ArrowRight size={14} /></Link>
+          </div>
+          <div className="aside-card aside-ask">
+            <p>{isBangla ? 'আপনার পরিস্থিতি আলাদা?' : 'Is your situation different?'}</p>
+            <Link className="button button-small" href={`/${locale}/ask`}>{t.ask}</Link>
+          </div>
+        </aside>
+      </div>
+    </PageShell>
   );
 }

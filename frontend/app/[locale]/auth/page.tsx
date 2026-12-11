@@ -7,5 +7,5 @@ export default async function AuthPage({ params }: { params: Promise<{ locale: s
   if (!isLocale(rawLocale)) notFound();
   const locale: Locale = rawLocale;
 
-  return <main className="auth-page" lang={locale}><AuthPanel locale={locale} /></main>;
+  return <main className="auth-page"><AuthPanel locale={locale} /></main>;
 }

@@ -236,8 +236,15 @@ REST_FRAMEWORK = {
         'password_reset': '5/hour',
         'question_write': '30/hour',
         'report': '10/day',
+        'assistant': os.getenv('ASSISTANT_RATE', '20/hour'),
     },
 }
+
+# AI library assistant. Credentials come from ANTHROPIC_API_KEY (or an
+# `ant auth login` profile in local development).
+ASSISTANT_ENABLED = os.getenv('ASSISTANT_ENABLED', 'True').lower() == 'true'
+ASSISTANT_MODEL = os.getenv('ASSISTANT_MODEL', 'claude-opus-5-5')
+ASSISTANT_EFFORT = os.getenv('ASSISTANT_EFFORT', 'medium')
 
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),

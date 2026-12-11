@@ -28,6 +28,7 @@ import {
   updateCurrentUser,
   withdrawQuestion,
 } from '../lib/api';
+import { CheckIcon, LockIcon, ShieldIcon, StarMark } from './icons';
 
 type Locale = 'bn' | 'en';
 
@@ -49,20 +50,26 @@ export function AuthNav({ locale }: { locale: Locale }) {
     if (cachedUser) getCurrentUser().then(setUser).catch(() => undefined);
   }, []);
 
-  return user ? (
+  const isBangla = locale === 'bn';
+  if (!user) {
+    return (
+      <>
+        <Link className="nav-signin" href={`/${locale}/auth`}>{isBangla ? 'লগইন' : 'Sign in'}</Link>
+        <Link className="button button-small nav-auth" href={`/${locale}/ask`}>{isBangla ? 'প্রশ্ন করুন' : 'Ask a question'}</Link>
+      </>
+    );
+  }
+  const name = user.display_name || user.username;
+  return (
     <>
-      <Link className="nav-link nav-ask" href={`/${locale}/ask`}>{locale === 'bn' ? 'প্রশ্ন করুন' : 'Ask a question'}</Link>
-      {user.scholar ? <Link className="nav-link nav-scholar" href={`/${locale}/scholar`}>{locale === 'bn' ? 'স্কলার প্যানেল' : 'Scholar panel'}</Link> : null}
-      {user.moderator ? <Link className="nav-link nav-moderation" href={`/${locale}/moderation`}>{locale === 'bn' ? 'মডারেশন' : 'Moderation'}</Link> : null}
-      <Link className="account-chip" href={`/${locale}/account`} aria-label="Open your account">
-        <span className="avatar">{(user.display_name || user.username).slice(0, 1).toUpperCase()}</span>
-        <span>{user.display_name || user.username}</span>
+      {user.scholar ? <Link className="nav-role" href={`/${locale}/scholar`}>{isBangla ? 'স্কলার প্যানেল' : 'Scholar panel'}</Link> : null}
+      {user.moderator ? <Link className="nav-role" href={`/${locale}/moderation`}>{isBangla ? 'মডারেশন' : 'Moderation'}</Link> : null}
+      <Link className="button button-small nav-auth" href={`/${locale}/ask`}>{isBangla ? 'প্রশ্ন করুন' : 'Ask'}</Link>
+      <Link className="account-chip" href={`/${locale}/account`} aria-label={isBangla ? `অ্যাকাউন্ট: ${name}` : `Account: ${name}`}>
+        <span className="avatar avatar-sm">{name.slice(0, 1).toUpperCase()}</span>
+        <span className="account-chip-name">{name}</span>
       </Link>
     </>
-  ) : (
-    <Link className="button button-small nav-auth" href={`/${locale}/auth`}>
-      {locale === 'bn' ? 'শুরু করুন' : 'Get started'}
-    </Link>
   );
 }
 
@@ -136,7 +143,7 @@ export function AuthPanel({ locale }: { locale: Locale }) {
     <div className="auth-layout">
       <Link className="auth-home" href={`/${locale}`}>← {isBangla ? 'প্রচ্ছদে ফিরুন' : 'Back to home'}</Link>
       <section className="auth-card">
-        <h1>{recoveryMode === 'request' ? (isBangla ? 'পাসওয়ার্ড পরিবর্তন' : 'Reset your password') : (isBangla ? 'নতুন পাসওয়ার্ড দিন' : 'Choose a new password')}</h1>
+        <h1 className="auth-card-title">{recoveryMode === 'request' ? (isBangla ? 'পাসওয়ার্ড পরিবর্তন' : 'Reset your password') : (isBangla ? 'নতুন পাসওয়ার্ড দিন' : 'Choose a new password')}</h1>
         <form className="stack-form" onSubmit={handleRecovery}>
           {recoveryMode === 'request' ? <label><span>{isBangla ? 'অ্যাকাউন্টের ইমেইল' : 'Account email'}</span><input required type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" /></label> : <label><span>{isBangla ? 'নতুন পাসওয়ার্ড' : 'New password'}</span><input required minLength={8} type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" /></label>}
           {error ? <p className="form-error" role="alert">{error}</p> : null}
@@ -152,22 +159,23 @@ export function AuthPanel({ locale }: { locale: Locale }) {
     <div className="auth-layout">
       <Link className="auth-home" href={`/${locale}`}>← {isBangla ? 'প্রচ্ছদে ফিরুন' : 'Back to home'}</Link>
       <section className="auth-intro">
+        <Link className="auth-brand" href={`/${locale}`}><StarMark size={20} /><span>{isBangla ? 'ইউনিভার্স অব ইলম' : 'Universe of Ilm'}</span></Link>
         <span className="eyebrow">{isBangla ? 'আপনার জ্ঞানের যাত্রা' : 'Your space for reflection'}</span>
         <h1>{isBangla ? 'প্রশ্ন করুন। বুঝুন। এগিয়ে চলুন।' : 'Ask with confidence. Learn with care.'}</h1>
         <p>{isBangla ? 'আপনার প্রশ্ন নিরাপদে সংরক্ষণ করুন এবং যোগ্য আলেমদের পর্যালোচিত উত্তরের পথে এগিয়ে যান।' : 'Keep your questions safe, follow their progress, and receive thoughtful guidance from qualified scholars.'}</p>
         <div className="trust-list">
-          <div><span className="trust-icon">✦</span><span>{isBangla ? 'গোপনীয়তা আপনার নিয়ন্ত্রণে' : 'Privacy stays in your hands'}</span></div>
-          <div><span className="trust-icon">✓</span><span>{isBangla ? 'পর্যালোচিত ও দায়িত্বশীল উত্তর' : 'Reviewed, responsible answers'}</span></div>
-          <div><span className="trust-icon">◌</span><span>{isBangla ? 'আপনার প্রশ্নের অগ্রগতি দেখুন' : 'Track every question you ask'}</span></div>
+          <div><span className="trust-icon"><LockIcon size={15} /></span><span>{isBangla ? 'গোপনীয়তা আপনার নিয়ন্ত্রণে' : 'Privacy stays in your hands'}</span></div>
+          <div><span className="trust-icon"><ShieldIcon size={15} /></span><span>{isBangla ? 'পর্যালোচিত ও দায়িত্বশীল উত্তর' : 'Reviewed, responsible answers'}</span></div>
+          <div><span className="trust-icon"><CheckIcon size={15} /></span><span>{isBangla ? 'আপনার প্রশ্নের অগ্রগতি দেখুন' : 'Track every question you ask'}</span></div>
         </div>
       </section>
 
       <section className="auth-card">
         <div className="auth-tabs" role="tablist">
-          <button className={mode === 'login' ? 'auth-tab active' : 'auth-tab'} type="button" onClick={() => { setMode('login'); setError(''); }}>
+          <button role="tab" aria-selected={mode === 'login'} className={mode === 'login' ? 'auth-tab active' : 'auth-tab'} type="button" onClick={() => { setMode('login'); setError(''); }}>
             {isBangla ? 'লগইন' : 'Log in'}
           </button>
-          <button className={mode === 'register' ? 'auth-tab active' : 'auth-tab'} type="button" onClick={() => { setMode('register'); setError(''); }}>
+          <button role="tab" aria-selected={mode === 'register'} className={mode === 'register' ? 'auth-tab active' : 'auth-tab'} type="button" onClick={() => { setMode('register'); setError(''); }}>
             {isBangla ? 'নতুন অ্যাকাউন্ট' : 'Create account'}
           </button>
         </div>
@@ -223,6 +231,32 @@ function QuestionItem({ question, locale, onUpdate }: { question: Question; loca
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [shareConsent, setShareConsent] = useState(question.is_public);
+  const [publicTitle, setPublicTitle] = useState(question.public_title || '');
+  const [publicBody, setPublicBody] = useState(question.public_body || '');
+  const canSubmit = question.status === 'draft' || question.status === 'rejected';
+  // Mirrors the backend: clarification only while a scholar is working on it.
+  const canClarify = ['assigned', 'in_progress', 'needs_clarification'].includes(question.status);
+  const canWithdraw = question.status !== 'answered' && question.status !== 'withdrawn';
+
+  async function submitDraft(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      onUpdate(await submitQuestion(question.id, {
+        is_public: shareConsent,
+        public_title: shareConsent ? publicTitle.trim() : undefined,
+        public_body: shareConsent ? publicBody.trim() : undefined,
+      }));
+      setNotice(isBangla ? 'প্রশ্নটি পর্যালোচনার জন্য জমা হয়েছে।' : 'Your question was submitted for review.');
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function sendClarification(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -266,7 +300,18 @@ function QuestionItem({ question, locale, onUpdate }: { question: Question; loca
         <div className="question-detail-copy"><p className="section-kicker">{isBangla ? 'সম্পূর্ণ প্রশ্ন' : 'Full question'}</p><p>{question.original_body}</p><div className="question-flags"><span>{question.language === 'bn' ? 'বাংলা' : 'English'}</span><span>{question.is_public ? (isBangla ? 'বেনামে প্রকাশের অনুমতি' : 'Public consent given') : (isBangla ? 'ব্যক্তিগত' : 'Private')}</span></div></div>
         {question.approved_answer ? <div className="question-detail-copy"><p className="section-kicker">{isBangla ? 'পর্যালোচিত উত্তর' : 'Reviewed answer'}</p><p style={{ whiteSpace: 'pre-wrap' }}>{question.approved_answer.body}</p>{question.approved_answer.references.length ? <div><strong>{isBangla ? 'তথ্যসূত্র' : 'References'}</strong><ul>{question.approved_answer.references.map((reference, index) => <li key={`${index}-${reference}`}>{reference}</li>)}</ul></div> : null}</div> : null}
         {question.clarifications.length ? <div className="clarification-thread"><p className="section-kicker">{isBangla ? 'ব্যাখ্যা ও উত্তর' : 'Clarifications'}</p>{question.clarifications.map((item) => <div key={item.id}><p>{item.body}</p><time>{new Date(item.created_at).toLocaleDateString(locale === 'bn' ? 'bn-BD' : 'en-US')}</time></div>)}</div> : null}
-        {question.status !== 'answered' && question.status !== 'withdrawn' ? <form className="clarification-form" onSubmit={sendClarification}><label><span>{isBangla ? 'আরও তথ্য যোগ করুন' : 'Add more context'}</span><textarea value={reply} onChange={(event) => setReply(event.target.value)} rows={3} placeholder={isBangla ? 'প্রয়োজনীয় ব্যাখ্যা লিখুন…' : 'Write a clarification for the assigned team…'} /></label><div><button className="button button-small" type="submit" disabled={busy || !reply.trim()}>{isBangla ? 'পাঠান' : 'Send'}</button><button className="text-button danger-link" type="button" onClick={withdraw} disabled={busy}>{isBangla ? 'প্রত্যাহার' : 'Withdraw'}</button></div></form> : null}
+        {canSubmit ? (
+          <form className="clarification-form" onSubmit={submitDraft}>
+            <p className="section-kicker">{question.status === 'draft' ? (isBangla ? 'খসড়া জমা দিন' : 'Submit this draft') : (isBangla ? 'আবার জমা দিন' : 'Submit again')}</p>
+            <label className="checkbox-row"><input type="checkbox" checked={shareConsent} onChange={(event) => setShareConsent(event.target.checked)} /><span><strong>{isBangla ? 'পর্যালোচনার পর বেনামে প্রকাশ করা যেতে পারে' : 'Allow a redacted version to be published after review'}</strong><small>{isBangla ? 'আপনার পরিচয় কখনও প্রকাশ করা হবে না।' : 'Your identity is never published.'}</small></span></label>
+            {shareConsent ? <div className="public-fields"><label><span>{isBangla ? 'প্রকাশ্য শিরোনাম' : 'Public title'}</span><input required maxLength={240} value={publicTitle} onChange={(event) => setPublicTitle(event.target.value)} /></label><label><span>{isBangla ? 'প্রকাশ্য প্রশ্ন' : 'Public wording'}</span><textarea required rows={3} value={publicBody} onChange={(event) => setPublicBody(event.target.value)} /></label></div> : null}
+            <div><button className="button button-small" type="submit" disabled={busy}>{isBangla ? 'পর্যালোচনায় পাঠান' : 'Submit for review'}</button>{canWithdraw ? <button className="text-button danger-link" type="button" onClick={withdraw} disabled={busy}>{isBangla ? 'প্রত্যাহার' : 'Withdraw'}</button> : null}</div>
+          </form>
+        ) : canClarify ? (
+          <form className="clarification-form" onSubmit={sendClarification}><label><span>{question.status === 'needs_clarification' ? (isBangla ? 'আলেম আরও তথ্য চেয়েছেন — উত্তর দিন' : 'The scholar asked for more detail — reply here') : (isBangla ? 'আরও তথ্য যোগ করুন' : 'Add more context')}</span><textarea value={reply} onChange={(event) => setReply(event.target.value)} rows={3} placeholder={isBangla ? 'প্রয়োজনীয় ব্যাখ্যা লিখুন…' : 'Write a clarification for the assigned team…'} /></label><div><button className="button button-small" type="submit" disabled={busy || !reply.trim()}>{isBangla ? 'পাঠান' : 'Send'}</button><button className="text-button danger-link" type="button" onClick={withdraw} disabled={busy}>{isBangla ? 'প্রত্যাহার' : 'Withdraw'}</button></div></form>
+        ) : canWithdraw ? (
+          <div className="clarification-form"><div><span className="muted-copy">{isBangla ? 'একজন মডারেটর শীঘ্রই আলেম নির্ধারণ করবেন।' : 'A moderator will assign scholars shortly.'}</span><button className="text-button danger-link" type="button" onClick={withdraw} disabled={busy}>{isBangla ? 'প্রত্যাহার' : 'Withdraw'}</button></div></div>
+        ) : null}
         {error ? <p className="form-error" role="alert">{error}</p> : null}{notice ? <p className="form-success" role="status">{notice}</p> : null}
       </div>
     </details>
@@ -300,7 +345,8 @@ export function AccountPanel({ locale }: { locale: Locale }) {
       setNotifications(notificationData.results);
     }).catch((caught) => {
       if (!active) return;
-      clearAuth();
+      // A network blip or 500 should not sign the user out.
+      if ((caught as ApiFailure).status === 401) clearAuth();
       setError(errorMessage(caught));
     }).finally(() => {
       if (active) setLoading(false);
@@ -346,8 +392,8 @@ export function AccountPanel({ locale }: { locale: Locale }) {
     setQuestions((items) => items.map((item) => item.id === updated.id ? updated : item));
   }
 
-  if (loading) return <div className="loading-card">{isBangla ? 'আপনার অ্যাকাউন্ট লোড হচ্ছে…' : 'Loading your account…'}</div>;
-  if (error || !user) return <div className="empty-state"><p>{error || (isBangla ? 'অ্যাকাউন্ট পাওয়া যায়নি।' : 'Your account could not be loaded.')}</p><Link className="button" href={`/${locale}/auth`}>{isBangla ? 'লগইন' : 'Log in'}</Link></div>;
+  if (loading) return <div className="loading-card" aria-busy="true"><span className="spinner" aria-hidden="true" />{isBangla ? 'আপনার অ্যাকাউন্ট লোড হচ্ছে…' : 'Loading your account…'}</div>;
+  if (error || !user) return <div className="auth-required"><span className="auth-required-mark"><LockIcon size={22} /></span><h1>{isBangla ? 'আপনার অ্যাকাউন্টে প্রবেশ করুন' : 'Sign in to your account'}</h1><p>{savedUser() ? error : (isBangla ? 'আপনার প্রশ্ন ও বুকমার্ক দেখতে লগইন করুন।' : 'Sign in to see your questions, bookmarks, and updates.')}</p><Link className="button" href={`/${locale}/auth`}>{isBangla ? 'লগইন' : 'Log in'}</Link></div>;
 
   return (
     <div className="account-page">
@@ -367,7 +413,7 @@ export function AccountPanel({ locale }: { locale: Locale }) {
         <div><strong>{questions.filter((question) => question.status === 'answered').length}</strong><span>{isBangla ? 'উত্তর পাওয়া' : 'Answered'}</span></div>
         <div><strong>{user.email_verified ? '✓' : '!'}</strong><span>{user.email_verified ? (isBangla ? 'ইমেইল যাচাইকৃত' : 'Email verified') : (isBangla ? 'ইমেইল যাচাই বাকি' : 'Verify your email')}</span></div>
       </div>
-      {!user.email_verified ? <div className="form-note"><p>{isBangla ? 'প্রশ্ন জমা দিতে ইমেইল যাচাই করুন।' : 'Verify your email before submitting a question.'}</p><button className="button button-small" type="button" onClick={sendVerificationAgain} disabled={verificationBusy}>{verificationBusy ? (isBangla ? 'পাঠানো হচ্ছে…' : 'Sending…') : (isBangla ? 'নতুন লিংক পাঠান' : 'Resend verification link')}</button>{verificationNotice ? <p role="status">{verificationNotice}</p> : null}</div> : null}
+      {!user.email_verified ? <div className="notice-banner" role="status"><div><strong>{isBangla ? 'ইমেইল যাচাই বাকি' : 'Verify your email'}</strong><p>{isBangla ? 'প্রশ্ন জমা দিতে ইমেইলে পাঠানো লিংকে ক্লিক করুন।' : 'Use the link we emailed you before submitting a question.'}</p></div><button className="button button-small" type="button" onClick={sendVerificationAgain} disabled={verificationBusy}>{verificationBusy ? (isBangla ? 'পাঠানো হচ্ছে…' : 'Sending…') : (isBangla ? 'নতুন লিংক পাঠান' : 'Resend verification link')}</button>{verificationNotice ? <p className="notice-banner-note">{verificationNotice}</p> : null}</div> : null}
 
       <section className="question-list-section">
         <div className="section-heading"><div><p className="section-kicker">{isBangla ? 'আপনার প্রশ্ন' : 'Your questions'}</p><h2>{isBangla ? 'যাত্রার অগ্রগতি' : 'Follow your journey'}</h2></div></div>
@@ -431,12 +477,12 @@ export function QuestionComposer({ locale, categories }: { locale: Locale; categ
   }
 
   if (sessionReady && !session) {
-    return <div className="auth-required"><span className="auth-required-mark">✦</span><p className="section-kicker">{isBangla ? 'একটি নিরাপদ জায়গা তৈরি করুন' : 'A private space comes first'}</p><h1>{isBangla ? 'প্রশ্ন করতে লগইন করুন' : 'Log in to ask your question'}</h1><p>{isBangla ? 'আপনার প্রশ্ন নিরাপদে সংরক্ষণ এবং তার অগ্রগতি দেখতে একটি ফ্রি অ্যাকাউন্ট প্রয়োজন।' : 'Create a free account so your question is saved securely and you can follow its progress.'}</p><Link className="button" href={`/${locale}/auth`}>{isBangla ? 'লগইন বা রেজিস্টার' : 'Log in or create an account'}</Link></div>;
+    return <div className="auth-required"><span className="auth-required-mark"><LockIcon size={22} /></span><p className="section-kicker">{isBangla ? 'একটি নিরাপদ জায়গা তৈরি করুন' : 'A private space comes first'}</p><h1>{isBangla ? 'প্রশ্ন করতে লগইন করুন' : 'Log in to ask your question'}</h1><p>{isBangla ? 'আপনার প্রশ্ন নিরাপদে সংরক্ষণ এবং তার অগ্রগতি দেখতে একটি ফ্রি অ্যাকাউন্ট প্রয়োজন।' : 'Create a free account so your question is saved securely and you can follow its progress.'}</p><Link className="button" href={`/${locale}/auth`}>{isBangla ? 'লগইন বা রেজিস্টার' : 'Log in or create an account'}</Link></div>;
   }
 
   return (
     <div className="ask-layout">
-      <section className="ask-intro"><Link className="back-link" href={`/${locale}/account`}>← {isBangla ? 'অ্যাকাউন্টে ফিরুন' : 'Back to account'}</Link><p className="section-kicker">{isBangla ? 'আপনার প্রশ্ন' : 'Your question'}</p><h1>{isBangla ? 'যা জানতে চান, বলুন।' : 'Bring your question into the light.'}</h1><p>{isBangla ? 'যত বেশি প্রেক্ষাপট দেবেন, আমাদের আলেমরা তত ভালোভাবে সাহায্য করতে পারবেন।' : 'Share the context that matters. The more we understand, the more thoughtfully our scholars can respond.'}</p><div className="privacy-callout"><span className="trust-icon">✦</span><div><strong>{isBangla ? 'আপনার গোপনীয়তা আগে' : 'Privacy, by design'}</strong><p>{isBangla ? 'প্রশ্ন ডিফল্টভাবে ব্যক্তিগত থাকে। প্রকাশ করতে চাইলে আপনি আলাদা করে অনুমতি দেবেন।' : 'Questions are private by default. You choose separately if a redacted version may be shared publicly.'}</p></div></div></section>
+      <section className="ask-intro"><Link className="back-link" href={`/${locale}/account`}>← {isBangla ? 'অ্যাকাউন্টে ফিরুন' : 'Back to account'}</Link><p className="section-kicker">{isBangla ? 'আপনার প্রশ্ন' : 'Your question'}</p><h1>{isBangla ? 'যা জানতে চান, বলুন।' : 'Bring your question into the light.'}</h1><p>{isBangla ? 'যত বেশি প্রেক্ষাপট দেবেন, আমাদের আলেমরা তত ভালোভাবে সাহায্য করতে পারবেন।' : 'Share the context that matters. The more we understand, the more thoughtfully our scholars can respond.'}</p><div className="privacy-callout"><span className="trust-icon"><LockIcon size={15} /></span><div><strong>{isBangla ? 'আপনার গোপনীয়তা আগে' : 'Privacy, by design'}</strong><p>{isBangla ? 'প্রশ্ন ডিফল্টভাবে ব্যক্তিগত থাকে। প্রকাশ করতে চাইলে আপনি আলাদা করে অনুমতি দেবেন।' : 'Questions are private by default. You choose separately if a redacted version may be shared publicly.'}</p></div></div></section>
       <section className="composer-card"><form className="stack-form" onSubmit={handleSubmit}><div className="form-section-heading"><span>01</span><div><p className="section-kicker">{isBangla ? 'বিষয়' : 'The essentials'}</p><h2>{isBangla ? 'প্রশ্নটি সংক্ষেপে বলুন' : 'Start with the essentials'}</h2></div></div><label><span>{isBangla ? 'শিরোনাম' : 'Question title'}</span><input required maxLength={240} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={isBangla ? 'যেমন: সফরে নামাজ সম্পর্কে জানতে চাই' : 'e.g. I have a question about prayer while travelling'} /></label><label><span>{isBangla ? 'বিস্তারিত' : 'Share the details'}</span><textarea required rows={7} value={body} onChange={(event) => setBody(event.target.value)} placeholder={isBangla ? 'আপনার পরিস্থিতি, প্রাসঙ্গিক তথ্য এবং আপনি যে বিষয়টি বুঝতে চান তা লিখুন…' : 'Describe your situation, the relevant context, and what you would like to understand…'} /></label><div className="field-grid"><label><span>{isBangla ? 'ভাষা' : 'Answer language'}</span><select value={language} onChange={(event) => setLanguage(event.target.value as Locale)}><option value="bn">বাংলা</option><option value="en">English</option></select></label><label><span>{isBangla ? 'বিষয়' : 'Topic'}</span><select value={category} onChange={(event) => setCategory(event.target.value)}><option value="">{isBangla ? 'বিষয় নির্বাচন করুন' : 'Choose a topic'}</option>{categories.map((item) => <option key={item.slug} value={item.slug}>{isBangla ? item.name_bn : item.name_en}</option>)}</select></label></div><div className="form-section-heading consent-heading"><span>02</span><div><p className="section-kicker">{isBangla ? 'গোপনীয়তা' : 'Your choice'}</p><h2>{isBangla ? 'প্রকাশের অনুমতি' : 'Choose your privacy'}</h2></div></div><label className="checkbox-row"><input type="checkbox" checked={isPublic} onChange={(event) => setIsPublic(event.target.checked)} /><span><strong>{isBangla ? 'পর্যালোচনার পর বেনামে প্রকাশ করা যেতে পারে' : 'Allow a redacted version to be published after review'}</strong><small>{isBangla ? 'আপনার পরিচয় কখনও প্রকাশ করা হবে না।' : 'Your identity is never published.'}</small></span></label>{isPublic ? <div className="public-fields"><label><span>{isBangla ? 'প্রকাশ্য শিরোনাম' : 'Public title'}</span><input required maxLength={240} value={publicTitle} onChange={(event) => setPublicTitle(event.target.value)} /></label><label><span>{isBangla ? 'প্রকাশ্য প্রশ্ন' : 'Public wording'}</span><textarea required rows={4} value={publicBody} onChange={(event) => setPublicBody(event.target.value)} /></label></div> : null}{error ? <p className="form-error" role="alert">{error}</p> : null}{message ? <p className="form-success" role="status">{message}</p> : null}<button className="button button-wide" disabled={busy} type="submit">{busy ? (isBangla ? 'সংরক্ষণ হচ্ছে…' : 'Saving securely…') : (isBangla ? 'প্রশ্ন জমা দিন' : 'Save and submit question')}</button><p className="form-note">{isBangla ? 'প্রথমে আপনার প্রশ্নটি নিরাপদে সংরক্ষণ হবে, তারপর পর্যালোচনার জন্য জমা হবে।' : 'Your question is saved securely first, then sent for review.'}</p></form></section>
     </div>
   );

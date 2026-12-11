@@ -17,6 +17,7 @@ import {
   moderateReport,
   savedUser,
 } from '../lib/api';
+import { useNoteDialog } from './dialog';
 
 type Locale = 'bn' | 'en';
 type Tab = 'applications' | 'assignments' | 'reports';
@@ -109,6 +110,7 @@ export function ModerationPanel({ locale }: { locale: Locale }) {
   const [busyScholar, setBusyScholar] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [dialog, askForNote] = useNoteDialog();
 
   async function loadDashboard() {
     const currentUser = await getCurrentUser();
@@ -141,7 +143,14 @@ export function ModerationPanel({ locale }: { locale: Locale }) {
   async function handleDecision(scholar: ModerationScholar, action: 'approve' | 'reject' | 'suspend' | 'unsuspend') {
     const needsNote = action === 'reject' || action === 'suspend';
     const note = needsNote
-      ? window.prompt(isBangla ? 'সিদ্ধান্তের কারণ লিখুন' : 'Add a note for this decision')?.trim() || ''
+      ? (await askForNote({
+        title: action === 'reject' ? (isBangla ? 'আবেদন প্রত্যাখ্যান' : 'Reject application') : (isBangla ? 'স্কলার স্থগিত' : 'Suspend scholar'),
+        description: isBangla ? 'এই নোটটি অডিট লগে সংরক্ষিত থাকবে এবং আবেদনকারী দেখতে পাবেন।' : 'This note is kept in the audit log and shown to the applicant.',
+        label: isBangla ? 'সিদ্ধান্তের কারণ' : 'Reason for this decision',
+        confirmLabel: action === 'reject' ? (isBangla ? 'প্রত্যাখ্যান' : 'Reject') : (isBangla ? 'স্থগিত করুন' : 'Suspend'),
+        cancelLabel: isBangla ? 'বাতিল' : 'Cancel',
+        danger: true,
+      })) || ''
       : '';
     if (needsNote && !note) return;
     setBusyScholar(scholar.user_id);
@@ -172,7 +181,14 @@ export function ModerationPanel({ locale }: { locale: Locale }) {
 
   async function handleReport(report: ModerationReport, action: 'resolve' | 'dismiss' | 'withdraw') {
     const note = action === 'withdraw'
-      ? window.prompt(isBangla ? 'প্রত্যাহারের কারণ লিখুন' : 'Reason for withdrawal')?.trim() || ''
+      ? (await askForNote({
+        title: isBangla ? 'ফতোয়া প্রত্যাহার' : 'Withdraw this fatwa',
+        description: isBangla ? 'ফতোয়াটি সঙ্গে সঙ্গে পাবলিক লাইব্রেরি থেকে সরিয়ে নেওয়া হবে।' : 'The fatwa is removed from the public library immediately.',
+        label: isBangla ? 'প্রত্যাহারের কারণ' : 'Reason for withdrawal',
+        confirmLabel: isBangla ? 'প্রত্যাহার করুন' : 'Withdraw',
+        cancelLabel: isBangla ? 'বাতিল' : 'Cancel',
+        danger: true,
+      })) || ''
       : '';
     if (action === 'withdraw' && !note) return;
     setError('');
@@ -191,6 +207,7 @@ export function ModerationPanel({ locale }: { locale: Locale }) {
   if (!user?.moderator) return <section className="moderation-gate"><span className="auth-required-mark">✦</span><p className="section-kicker">{isBangla ? 'প্রশাসক এলাকা' : 'Administrator area'}</p><h1>{isBangla ? 'মডারেটর অনুমতি প্রয়োজন' : 'Moderator access required'}</h1><p>{isBangla ? 'এই প্যানেল শুধু অনুমোদিত মডারেটরদের জন্য।' : 'This panel is available to authorized moderators only.'}</p><Link className="button" href={`/${locale}/${user ? 'account' : 'auth'}`}>{user ? (isBangla ? 'অ্যাকাউন্টে ফিরুন' : 'Back to account') : (isBangla ? 'লগইন করুন' : 'Sign in')}</Link></section>;
 
   return <div className="moderation-page">
+    {dialog}
     <header className="moderation-heading"><div><Link className="back-link" href={`/${locale}/account`}>← {isBangla ? 'অ্যাকাউন্টে ফিরুন' : 'Back to account'}</Link><p className="section-kicker">{isBangla ? 'মডারেশন ও যাচাই' : 'Moderation & verification'}</p><h1>{isBangla ? 'যোগ্য আলেম, দায়িত্বশীল পর্যালোচনা।' : 'Steward the scholar network.'}</h1><p>{isBangla ? 'আলেমদের যোগ্যতা যাচাই করুন এবং প্রতিটি প্রশ্নে আলাদা উত্তরদাতা ও পর্যালোচক নির্ধারণ করুন।' : 'Review scholar credentials and assign a distinct answering scholar and independent reviewer to each question.'}</p></div></header>
     <div className="moderation-stats"><div><strong>{scholars.filter((item) => item.verification_status === 'pending').length}</strong><span>{isBangla ? 'আবেদন অপেক্ষমাণ' : 'Applications pending'}</span></div><div><strong>{activeScholars.length}</strong><span>{isBangla ? 'সক্রিয় স্কলার' : 'Active scholars'}</span></div><div><strong>{questions.length}</strong><span>{isBangla ? 'নির্ধারণ অপেক্ষমাণ' : 'Questions to assign'}</span></div></div>
     <div className="moderation-tabs"><button type="button" className={tab === 'applications' ? 'scholar-tab active' : 'scholar-tab'} onClick={() => setTab('applications')}>{isBangla ? 'স্কলার আবেদন' : 'Scholar applications'} <span>{scholars.filter((item) => item.verification_status === 'pending').length}</span></button><button type="button" className={tab === 'assignments' ? 'scholar-tab active' : 'scholar-tab'} onClick={() => setTab('assignments')}>{isBangla ? 'প্রশ্ন নির্ধারণ' : 'Question assignments'} <span>{questions.length}</span></button><button type="button" className={tab === 'reports' ? 'scholar-tab active' : 'scholar-tab'} onClick={() => setTab('reports')}>{isBangla ? 'রিপোর্ট' : 'Reports'} <span>{reports.length}</span></button></div>

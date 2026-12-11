@@ -1,6 +1,7 @@
 from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView
 
+from .assistant import AssistantChatAPIView
 from .views import (
     AnswerCreateAPIView,
     AssignQuestionAPIView,
@@ -56,6 +57,7 @@ urlpatterns = [
     path('fatwas/', PublicFatwaListAPIView.as_view(), name='api-fatwas'),
     path('fatwas/<int:publication_id>/', PublicFatwaDetailAPIView.as_view(), name='api-fatwa-detail'),
     path('fatwas/<int:publication_id>/report/', ReportCreateAPIView.as_view(), name='api-report-fatwa'),
+    path('assistant/chat/', AssistantChatAPIView.as_view(), name='api-assistant-chat'),
     path('categories/', CategoryListAPIView.as_view(), name='api-categories'),
     path('methodologies/', MethodologyListAPIView.as_view(), name='api-methodologies'),
     path('scholars/', ScholarListAPIView.as_view(), name='api-scholars'),

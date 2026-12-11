@@ -97,7 +97,7 @@ class MethodologySerializer(serializers.ModelSerializer):
 
 
 class ClarificationSerializer(serializers.ModelSerializer):
-    author_id = serializers.IntegerField(source='author_id', read_only=True)
+    author_id = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = ClarificationMessage
