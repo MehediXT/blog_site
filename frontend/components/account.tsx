@@ -26,6 +26,8 @@ import {
   savedUser,
   submitQuestion,
   updateCurrentUser,
+  updateQuestion,
+  verifyEmail,
   withdrawQuestion,
 } from '../lib/api';
 import { CheckIcon, LockIcon, ShieldIcon, StarMark } from './icons';
@@ -97,7 +99,17 @@ export function AuthPanel({ locale }: { locale: Locale }) {
       setRecoveryToken(token);
       setRecoveryMode('confirm');
     }
-  }, []);
+    // Email verification links open this page; confirming takes a POST, so a
+    // mail scanner that merely fetches the link cannot use the token up.
+    const verifyToken = params.get('verify_token');
+    if (verifyToken) {
+      window.history.replaceState({}, '', `/${locale}/auth`);
+      verifyEmail(verifyToken).then(() => {
+        setRecoveryMessage(isBangla ? 'আপনার ইমেইল যাচাই হয়েছে। এখন লগইন করুন।' : 'Your email is verified. You can now sign in.');
+        if (savedUser()) getCurrentUser().catch(() => undefined);
+      }).catch((caught) => setError(errorMessage(caught)));
+    }
+  }, [isBangla, locale]);
 
   async function handleRecovery(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -238,6 +250,39 @@ function QuestionItem({ question, locale, onUpdate }: { question: Question; loca
   // Mirrors the backend: clarification only while a scholar is working on it.
   const canClarify = ['assigned', 'in_progress', 'needs_clarification'].includes(question.status);
   const canWithdraw = question.status !== 'answered' && question.status !== 'withdrawn';
+  // Mirrors the backend: the wording is editable until a scholar is assigned.
+  const canEdit = ['draft', 'submitted', 'rejected'].includes(question.status);
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState(question.original_title);
+  const [editBody, setEditBody] = useState(question.original_body);
+  const [editLanguage, setEditLanguage] = useState(question.language);
+
+  function startEditing() {
+    setEditTitle(question.original_title);
+    setEditBody(question.original_body);
+    setEditLanguage(question.language);
+    setError('');
+    setNotice('');
+    setEditing(true);
+  }
+
+  async function saveEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      onUpdate(await updateQuestion(question.id, { title: editTitle.trim(), body: editBody.trim(), language: editLanguage }));
+      setEditing(false);
+      setNotice(isBangla ? 'প্রশ্নটি হালনাগাদ হয়েছে।' : 'Your question was updated.');
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const editButton = canEdit ? <button className="text-button" type="button" onClick={startEditing} disabled={busy}>{isBangla ? 'সম্পাদনা' : 'Edit question'}</button> : null;
 
   async function submitDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -300,17 +345,25 @@ function QuestionItem({ question, locale, onUpdate }: { question: Question; loca
         <div className="question-detail-copy"><p className="section-kicker">{isBangla ? 'সম্পূর্ণ প্রশ্ন' : 'Full question'}</p><p>{question.original_body}</p><div className="question-flags"><span>{question.language === 'bn' ? 'বাংলা' : 'English'}</span><span>{question.is_public ? (isBangla ? 'বেনামে প্রকাশের অনুমতি' : 'Public consent given') : (isBangla ? 'ব্যক্তিগত' : 'Private')}</span></div></div>
         {question.approved_answer ? <div className="question-detail-copy"><p className="section-kicker">{isBangla ? 'পর্যালোচিত উত্তর' : 'Reviewed answer'}</p><p style={{ whiteSpace: 'pre-wrap' }}>{question.approved_answer.body}</p>{question.approved_answer.references.length ? <div><strong>{isBangla ? 'তথ্যসূত্র' : 'References'}</strong><ul>{question.approved_answer.references.map((reference, index) => <li key={`${index}-${reference}`}>{reference}</li>)}</ul></div> : null}</div> : null}
         {question.clarifications.length ? <div className="clarification-thread"><p className="section-kicker">{isBangla ? 'ব্যাখ্যা ও উত্তর' : 'Clarifications'}</p>{question.clarifications.map((item) => <div key={item.id}><p>{item.body}</p><time>{new Date(item.created_at).toLocaleDateString(locale === 'bn' ? 'bn-BD' : 'en-US')}</time></div>)}</div> : null}
-        {canSubmit ? (
+        {editing ? (
+          <form className="clarification-form" onSubmit={saveEdit}>
+            <p className="section-kicker">{isBangla ? 'প্রশ্ন সম্পাদনা' : 'Edit your question'}</p>
+            <label><span>{isBangla ? 'শিরোনাম' : 'Question title'}</span><input required maxLength={240} value={editTitle} onChange={(event) => setEditTitle(event.target.value)} /></label>
+            <label><span>{isBangla ? 'বিস্তারিত' : 'Details'}</span><textarea required rows={5} value={editBody} onChange={(event) => setEditBody(event.target.value)} /></label>
+            <label><span>{isBangla ? 'ভাষা' : 'Answer language'}</span><select value={editLanguage} onChange={(event) => setEditLanguage(event.target.value)}><option value="bn">বাংলা</option><option value="en">English</option></select></label>
+            <div><button className="button button-small" type="submit" disabled={busy || !editTitle.trim() || !editBody.trim()}>{busy ? (isBangla ? 'সংরক্ষণ…' : 'Saving…') : (isBangla ? 'পরিবর্তন সংরক্ষণ' : 'Save changes')}</button><button className="text-button" type="button" onClick={() => setEditing(false)} disabled={busy}>{isBangla ? 'বাতিল' : 'Cancel'}</button></div>
+          </form>
+        ) : canSubmit ? (
           <form className="clarification-form" onSubmit={submitDraft}>
             <p className="section-kicker">{question.status === 'draft' ? (isBangla ? 'খসড়া জমা দিন' : 'Submit this draft') : (isBangla ? 'আবার জমা দিন' : 'Submit again')}</p>
             <label className="checkbox-row"><input type="checkbox" checked={shareConsent} onChange={(event) => setShareConsent(event.target.checked)} /><span><strong>{isBangla ? 'পর্যালোচনার পর বেনামে প্রকাশ করা যেতে পারে' : 'Allow a redacted version to be published after review'}</strong><small>{isBangla ? 'আপনার পরিচয় কখনও প্রকাশ করা হবে না।' : 'Your identity is never published.'}</small></span></label>
             {shareConsent ? <div className="public-fields"><label><span>{isBangla ? 'প্রকাশ্য শিরোনাম' : 'Public title'}</span><input required maxLength={240} value={publicTitle} onChange={(event) => setPublicTitle(event.target.value)} /></label><label><span>{isBangla ? 'প্রকাশ্য প্রশ্ন' : 'Public wording'}</span><textarea required rows={3} value={publicBody} onChange={(event) => setPublicBody(event.target.value)} /></label></div> : null}
-            <div><button className="button button-small" type="submit" disabled={busy}>{isBangla ? 'পর্যালোচনায় পাঠান' : 'Submit for review'}</button>{canWithdraw ? <button className="text-button danger-link" type="button" onClick={withdraw} disabled={busy}>{isBangla ? 'প্রত্যাহার' : 'Withdraw'}</button> : null}</div>
+            <div><button className="button button-small" type="submit" disabled={busy}>{isBangla ? 'পর্যালোচনায় পাঠান' : 'Submit for review'}</button>{editButton}{canWithdraw ? <button className="text-button danger-link" type="button" onClick={withdraw} disabled={busy}>{isBangla ? 'প্রত্যাহার' : 'Withdraw'}</button> : null}</div>
           </form>
         ) : canClarify ? (
           <form className="clarification-form" onSubmit={sendClarification}><label><span>{question.status === 'needs_clarification' ? (isBangla ? 'আলেম আরও তথ্য চেয়েছেন — উত্তর দিন' : 'The scholar asked for more detail — reply here') : (isBangla ? 'আরও তথ্য যোগ করুন' : 'Add more context')}</span><textarea value={reply} onChange={(event) => setReply(event.target.value)} rows={3} placeholder={isBangla ? 'প্রয়োজনীয় ব্যাখ্যা লিখুন…' : 'Write a clarification for the assigned team…'} /></label><div><button className="button button-small" type="submit" disabled={busy || !reply.trim()}>{isBangla ? 'পাঠান' : 'Send'}</button><button className="text-button danger-link" type="button" onClick={withdraw} disabled={busy}>{isBangla ? 'প্রত্যাহার' : 'Withdraw'}</button></div></form>
         ) : canWithdraw ? (
-          <div className="clarification-form"><div><span className="muted-copy">{isBangla ? 'একজন মডারেটর শীঘ্রই আলেম নির্ধারণ করবেন।' : 'A moderator will assign scholars shortly.'}</span><button className="text-button danger-link" type="button" onClick={withdraw} disabled={busy}>{isBangla ? 'প্রত্যাহার' : 'Withdraw'}</button></div></div>
+          <div className="clarification-form"><div><span className="muted-copy">{isBangla ? 'একজন মডারেটর শীঘ্রই আলেম নির্ধারণ করবেন।' : 'A moderator will assign scholars shortly.'}</span>{editButton}<button className="text-button danger-link" type="button" onClick={withdraw} disabled={busy}>{isBangla ? 'প্রত্যাহার' : 'Withdraw'}</button></div></div>
         ) : null}
         {error ? <p className="form-error" role="alert">{error}</p> : null}{notice ? <p className="form-success" role="status">{notice}</p> : null}
       </div>
@@ -421,7 +474,7 @@ export function AccountPanel({ locale }: { locale: Locale }) {
       </section>
       <section className="account-secondary-grid">
         <div className="secondary-card"><p className="section-kicker">{isBangla ? 'সংরক্ষিত' : 'Saved for later'}</p><h2>{isBangla ? 'বুকমার্ক' : 'Bookmarks'}</h2>{bookmarks.length ? <ul className="compact-list">{bookmarks.map((fatwa) => <li key={fatwa.id}><Link href={`/${locale}/fatwas/${fatwa.id}`}>{fatwa.title}</Link></li>)}</ul> : <p className="muted-copy">{isBangla ? 'এখনও কিছু সংরক্ষণ করা হয়নি।' : 'You have not saved any fatwas yet.'}</p>}</div>
-        <div className="secondary-card"><p className="section-kicker">{isBangla ? 'আপডেট' : 'Updates'}</p><h2>{isBangla ? 'নোটিফিকেশন' : 'Notifications'}</h2>{notifications.length ? <ul className="compact-list">{notifications.slice(0, 5).map((item) => <li key={item.id}><strong>{item.title}</strong><small>{new Date(item.created_at).toLocaleDateString(locale === 'bn' ? 'bn-BD' : 'en-US')}</small></li>)}</ul> : <p className="muted-copy">{isBangla ? 'নতুন কোনো আপডেট নেই।' : 'You are all caught up.'}</p>}</div>
+        <div className="secondary-card"><p className="section-kicker">{isBangla ? 'আপডেট' : 'Updates'}</p><h2>{isBangla ? 'নোটিফিকেশন' : 'Notifications'}</h2>{notifications.length ? <ul className="compact-list">{notifications.slice(0, 5).map((item) => <li key={item.id}>{item.target_url.startsWith('/') ? <Link href={item.target_url}><strong>{item.title}</strong></Link> : <strong>{item.title}</strong>}<small>{new Date(item.created_at).toLocaleDateString(locale === 'bn' ? 'bn-BD' : 'en-US')}</small></li>)}</ul> : <p className="muted-copy">{isBangla ? 'নতুন কোনো আপডেট নেই।' : 'You are all caught up.'}</p>}</div>
       </section>
     </div>
   );
@@ -440,6 +493,9 @@ export function QuestionComposer({ locale, categories }: { locale: Locale; categ
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  // A draft saved by an attempt whose submit step failed. Retrying updates and
+  // submits this draft instead of creating a duplicate question each time.
+  const [draftId, setDraftId] = useState<number | null>(null);
   const isBangla = locale === 'bn';
 
   useEffect(() => {
@@ -453,9 +509,16 @@ export function QuestionComposer({ locale, categories }: { locale: Locale; categ
     setError('');
     setMessage('');
     try {
-      const question = await createQuestion({ title, body, language, category: category || null, is_public: isPublic });
+      let questionId = draftId;
+      if (questionId === null) {
+        const question = await createQuestion({ title, body, language, category: category || null, is_public: isPublic });
+        questionId = question.id;
+        setDraftId(questionId);
+      } else {
+        await updateQuestion(questionId, { title, body, language, category: category || null });
+      }
       try {
-        await submitQuestion(question.id, { is_public: isPublic, public_title: isPublic ? publicTitle : undefined, public_body: isPublic ? publicBody : undefined });
+        await submitQuestion(questionId, { is_public: isPublic, public_title: isPublic ? publicTitle : undefined, public_body: isPublic ? publicBody : undefined });
         setMessage(isBangla ? 'আপনার প্রশ্ন সফলভাবে জমা হয়েছে।' : 'Your question has been submitted successfully.');
       } catch (caught) {
         const failure = caught as ApiFailure;
@@ -465,8 +528,11 @@ export function QuestionComposer({ locale, categories }: { locale: Locale; categ
           throw caught;
         }
       }
+      setDraftId(null);
       setTitle('');
       setBody('');
+      setCategory('');
+      setIsPublic(false);
       setPublicTitle('');
       setPublicBody('');
     } catch (caught) {

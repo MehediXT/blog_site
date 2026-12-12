@@ -13,7 +13,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() == 'true'
+# Off unless explicitly enabled, so a missing variable can never put a
+# production server into debug mode. Local development sets DJANGO_DEBUG=True.
+DEBUG = os.getenv('DJANGO_DEBUG', 'False').lower() == 'true'
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY')
@@ -258,29 +260,30 @@ SIMPLE_JWT = {
 if not DEBUG and SIMPLE_JWT['SIGNING_KEY'].startswith('replace'):
     raise ImproperlyConfigured('Set a unique DJANGO_JWT_SIGNING_KEY for production.')
 
-csrf_trusted_env = os.getenv('DJANGO_CSRF_TRUSTED_ORIGINS', '')
-CSRF_TRUSTED_ORIGINS = [
-    origin.strip()
-    for origin in csrf_trusted_env.split(',')
-    if origin.strip()
-]
-for default_csrf_origin in [
+def env_list(name):
+    return [item.strip().rstrip('/') for item in os.getenv(name, '').split(',') if item.strip()]
+
+
+# Only exact, known origins. Wildcards on shared hosting domains such as
+# *.vercel.app would trust pages that anyone can publish there. Add a
+# deployment's own frontend URL through the environment variables.
+DEFAULT_TRUSTED_ORIGINS = [
     'http://localhost:3000',
     'http://127.0.0.1:3000',
     'https://ilm.mehedi.blitz.cloud',
-    'https://*.blitz.cloud',
-    'https://*.vercel.app',
-]:
-    if default_csrf_origin not in CSRF_TRUSTED_ORIGINS:
-        CSRF_TRUSTED_ORIGINS.append(default_csrf_origin)
-
-# CORS Configuration
-CORS_ALLOW_ALL_ORIGINS = True
-CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOWED_ORIGIN_REGEXES = [
-    r"^https:\/\/.*\.vercel\.app$",
-    r"^https:\/\/.*\.blitz\.cloud$",
 ]
+CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(
+    env_list('DJANGO_CSRF_TRUSTED_ORIGINS') + DEFAULT_TRUSTED_ORIGINS
+))
+
+# The API authenticates with bearer tokens, not cookies, so cross-origin
+# requests never need credentials. The browser normally calls the API on its
+# own origin (Caddy or the Next.js rewrite), so CORS only matters when a
+# frontend is configured to call Django on another domain directly.
+CORS_ALLOWED_ORIGINS = list(dict.fromkeys(
+    env_list('DJANGO_CORS_ALLOWED_ORIGINS') + DEFAULT_TRUSTED_ORIGINS
+))
+CORS_ALLOW_CREDENTIALS = False
 
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'

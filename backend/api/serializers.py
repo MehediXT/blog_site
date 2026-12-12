@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from rest_framework import serializers
 
 from accounts.models import ScholarProfile, UserProfile
-from fatwas.models import Bookmark, Category, Methodology, Publication, Report
+from fatwas.models import Bookmark, Category, Methodology, Publication, Report, ReviewDecision
 from notifications.models import Notification
 from questions.models import ClarificationMessage, Question
 from .permissions import is_moderator
@@ -26,6 +26,9 @@ class RegisterSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ('username', 'email', 'password')
+        # Django's User allows a blank email, but an account needs one to be
+        # verified, which is required before asking or applying as a scholar.
+        extra_kwargs = {'email': {'required': True, 'allow_blank': False}}
 
     def validate_username(self, value):
         if User.objects.filter(username__iexact=value).exists():
@@ -152,6 +155,64 @@ class QuestionSerializer(serializers.ModelSerializer):
             'references': revision.references,
             'methodology': revision.methodology.slug if revision.methodology_id else None,
         }
+
+
+class ScholarAssignmentSerializer(QuestionSerializer):
+    """A question as its answering scholar sees it.
+
+    Adds the scholar's latest revision, so the editor reopens with the saved
+    draft (or the published text, when editing an answer), and the reviewer's
+    feedback, so a "changes requested" decision says what to change.
+    """
+    my_answer = serializers.SerializerMethodField()
+    review_feedback = serializers.SerializerMethodField()
+
+    class Meta(QuestionSerializer.Meta):
+        fields = QuestionSerializer.Meta.fields + ('my_answer', 'review_feedback')
+
+    def _answer(self, question):
+        try:
+            return question.answer
+        except AttributeError:
+            return None
+
+    def get_my_answer(self, question):
+        answer = self._answer(question)
+        if answer is None:
+            return None
+        revision = answer.revisions.filter(
+            created_by=self.context['request'].user,
+        ).order_by('-revision_number').first()
+        if revision is None:
+            return None
+        return {
+            'revision_id': revision.id,
+            'revision_number': revision.revision_number,
+            'status': revision.status,
+            'body': revision.body,
+            'language': revision.language,
+            'references': revision.references,
+            'methodology_id': revision.methodology_id,
+            'submitted_at': revision.submitted_at,
+            'published': answer.approved_revision_id == revision.id,
+        }
+
+    def get_review_feedback(self, question):
+        answer = self._answer(question)
+        if answer is None:
+            return []
+        decisions = ReviewDecision.objects.filter(
+            revision__answer=answer,
+        ).select_related('revision').order_by('-created_at')[:10]
+        return [
+            {
+                'revision_number': decision.revision.revision_number,
+                'decision': decision.decision,
+                'feedback': decision.feedback,
+                'created_at': decision.created_at,
+            }
+            for decision in decisions
+        ]
 
 
 class PublicFatwaSerializer(serializers.Serializer):
