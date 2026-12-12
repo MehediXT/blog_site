@@ -47,7 +47,15 @@ paths:
       responses:
         '200': {description: Rotated access token}
   /auth/verify-email/{token}/:
-    get: {security: [], responses: {'200': {description: Email verified}, '400': {description: Invalid or expired link}}}
+    post:
+      security: []
+      description: Called by the site's /{locale}/auth?verify_token= page that verification emails link to.
+      responses: {'200': {description: Email verified}, '400': {description: Invalid or expired link}}
+    get:
+      security: []
+      deprecated: true
+      description: Kept for links sent before verification moved to POST.
+      responses: {'200': {description: Email verified}, '400': {description: Invalid or expired link}}
   /auth/resend-verification/:
     post: {responses: {'200': {description: Fresh verification email sent}}}
   /auth/password-reset/:
@@ -75,6 +83,11 @@ paths:
     post: {responses: {'201': {description: Draft question}}}
   /me/questions/{id}/:
     get: {responses: {'200': {description: Authorized question}}}
+    patch:
+      description: Owner edits title, body, language or category while the question is draft, submitted or rejected (before a scholar is assigned). Public consent and wording change only through the change_consent action.
+      responses:
+        '200': {description: Updated question}
+        '400': {description: No longer editable}
     post:
       description: Submit an explicit workflow action such as submit, withdraw, clarify, or change_consent.
       responses:
@@ -104,9 +117,13 @@ paths:
   /scholars/:
     get: {security: [], responses: {'200': {description: Approved scholars}}}
   /scholar/assignments/:
-    get: {responses: {'200': {description: Scholar assignments}}}
+    get:
+      description: Open assignments plus this scholar's published answers. Each item has my_answer (latest revision) and review_feedback.
+      responses: {'200': {description: Scholar assignments}}
   /scholar/questions/{id}/answer/:
-    post: {responses: {'201': {description: Saved or submitted answer revision}}}
+    post:
+      description: Save or submit the first answer, or, on an answered question, an edit of the published answer. An edit replaces the published text only after review approval.
+      responses: {'201': {description: Saved or submitted answer revision}}
   /reviews/:
     get: {responses: {'200': {description: Review queue}}}
   /reviews/{revision_id}/{action}/:

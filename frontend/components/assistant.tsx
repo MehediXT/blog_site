@@ -161,11 +161,19 @@ export function AssistantChat({ locale }: { locale: Locale }) {
     const content = question.trim();
     if (!content || busy) return;
 
-    const history = messages
-      .filter((message) => !message.error && message.content)
-      .map(({ role, content: body }) => ({ role, content: body }));
-    // The API needs alternating turns; drop a dangling user turn left by an error.
-    if (history.length && history[history.length - 1].role === 'user') history.pop();
+    // The API needs strictly alternating turns. Keep only complete exchanges:
+    // a user turn followed by an assistant reply that has text. A failed or
+    // stopped reply drops its question too, so two user turns never end up
+    // next to each other anywhere in the history (not just at the end).
+    const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    for (let index = 0; index < messages.length - 1; index += 1) {
+      const turn = messages[index];
+      const reply = messages[index + 1];
+      if (turn.role === 'user' && reply.role === 'assistant' && reply.content) {
+        history.push({ role: 'user', content: turn.content }, { role: 'assistant', content: reply.content });
+        index += 1;
+      }
+    }
     const outgoing = [...history, { role: 'user' as const, content }];
 
     setMessages((current) => [...current, { role: 'user', content }, { role: 'assistant', content: '', pending: true }]);

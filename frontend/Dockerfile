@@ -8,6 +8,8 @@ FROM node:22-alpine AS build
 WORKDIR /app
 ARG API_ORIGIN=http://django:8000
 ENV API_ORIGIN=${API_ORIGIN}
+ARG NEXT_PUBLIC_API_ORIGIN=
+ENV NEXT_PUBLIC_API_ORIGIN=${NEXT_PUBLIC_API_ORIGIN}
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build

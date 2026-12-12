@@ -60,9 +60,11 @@ services:
       context: ./frontend
       args:
         API_ORIGIN: ${API_ORIGIN:-http://django:8000}
+        # Baked into the browser bundle at build time. Empty means the browser
+        # calls /api on the site's own origin, which Caddy sends to Django.
+        NEXT_PUBLIC_API_ORIGIN: ${NEXT_PUBLIC_API_ORIGIN:-}
     environment:
       API_ORIGIN: ${API_ORIGIN:-http://django:8000}
-      NEXT_PUBLIC_API_ORIGIN: ${NEXT_PUBLIC_API_ORIGIN:-http://django:8000}
       CONTACT_EMAIL: ${CONTACT_EMAIL:-contact@example.com}
     depends_on:
       django:

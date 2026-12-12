@@ -46,6 +46,7 @@ from .serializers import (
     ReportSerializer,
     ReviewActionSerializer,
     ScholarApplicationSerializer,
+    ScholarAssignmentSerializer,
     ScholarDetailSerializer,
     ScholarModerationActionSerializer,
     ScholarModerationSerializer,
@@ -81,6 +82,13 @@ User = get_user_model()
 logger = logging.getLogger(__name__)
 
 
+EDITABLE_QUESTION_STATUSES = ('draft', 'submitted', 'rejected')
+# Statuses in which the assigned scholar works on the first answer.
+ANSWERING_STATUSES = ('assigned', 'in_progress', 'needs_clarification')
+# Review also covers edits to an already answered question.
+REVIEWABLE_STATUSES = ('in_progress', 'needs_clarification', 'answered')
+
+
 class PublicPageNumberPagination(PageNumberPagination):
     page_size = 20
     page_size_query_param = 'page_size'
@@ -105,6 +113,42 @@ def withdraw_publications(question):
     )
     if withdrawn:
         transaction.on_commit(invalidate_public_fatwas)
+
+
+def retire_pending_reviews(question):
+    """Send revisions awaiting review back to their author's drafts.
+
+    Used when a question gets a new team: an old revision left in review would
+    otherwise block the new scholar ("already awaiting review") forever.
+    """
+    AnswerRevision.objects.filter(
+        answer__question=question, status='in_review',
+    ).update(status='draft', submitted_at=None)
+
+
+def release_assignments(user):
+    """Return a removed scholar's open questions to the moderation queue.
+
+    A suspended or rejected scholar can no longer answer or review, so their
+    unfinished questions would otherwise be stuck. Published answers are left
+    alone. Returns the ids of the released questions.
+    """
+    questions = list(
+        Question.objects.select_for_update().filter(
+            Q(assigned_scholar=user) | Q(assigned_reviewer=user),
+            status__in=ANSWERING_STATUSES,
+        )
+    )
+    for question in questions:
+        retire_pending_reviews(question)
+        question.status = 'submitted'
+        question.assigned_scholar = None
+        question.assigned_reviewer = None
+        question.assigned_at = None
+        question.save(update_fields=(
+            'status', 'assigned_scholar', 'assigned_reviewer', 'assigned_at', 'updated_at',
+        ))
+    return [question.id for question in questions]
 
 
 def profile_for(user):
@@ -136,16 +180,33 @@ def notify(user, kind, title, target_url=''):
     return notification
 
 
+def _site_path(user, page):
+    # Notification links point at real frontend pages in the user's language.
+    return f'/{profile_for(user).preferred_language}/{page}'
+
+
+def asker_url(user):
+    return _site_path(user, 'account')
+
+
+def scholar_url(user):
+    return _site_path(user, 'scholar')
+
+
+reviewer_url = scholar_url  # Reviews live in the scholar panel's review tab.
+
+
 def send_verification_email(user, request):
     token = EmailVerificationToken.objects.create(
         user=user,
         token=secrets.token_urlsafe(32),
     )
-    path = f'/api/v1/auth/verify-email/{token.token}/'
-    verification_url = (
-        f'{settings.PUBLIC_ORIGIN}{path}' if settings.PUBLIC_ORIGIN
-        else request.build_absolute_uri(path)
-    )
+    # Link to the site, not the JSON API. The page confirms the token with a
+    # POST, so mail scanners that prefetch links cannot use it up.
+    locale = profile_for(user).preferred_language
+    path = f'/{locale}/auth?verify_token={token.token}'
+    origin = settings.PUBLIC_ORIGIN or request.build_absolute_uri('/').rstrip('/')
+    verification_url = f'{origin}{path}'
     send_mail(
         'Verify your Universe of Ilm email',
         f'Open the verification link to activate submissions: {verification_url}',
@@ -163,13 +224,16 @@ class EmailOrUsernameTokenSerializer(TokenObtainPairSerializer):
         password = attrs.get('password')
         user = authenticate(self.context['request'], username=identifier, password=password)
         if user is None:
-            candidate = User.objects.filter(email__iexact=identifier).first()
-            if candidate:
+            # Older accounts may share an email address. Try each of them
+            # rather than an arbitrary first match, so the password decides.
+            for candidate in User.objects.filter(email__iexact=identifier).order_by('pk')[:5]:
                 user = authenticate(
                     self.context['request'],
                     username=candidate.username,
                     password=password,
                 )
+                if user is not None:
+                    break
         if user is None or not user.is_active:
             raise AuthenticationFailed('Invalid login details.')
         refresh = self.get_token(user)
@@ -199,14 +263,21 @@ class RegisterAPIView(APIView):
     def post(self, request, *args, **kwargs):
         serializer = RegisterSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
-        with transaction.atomic():
-            user = serializer.save()
+        user = serializer.save()
+        # A mail outage must not undo the sign-up: the account stays, and the
+        # user can ask for a new link from their account page.
+        try:
             send_verification_email(user, request)
+            verification_sent = True
+        except Exception:
+            logger.exception('Verification email delivery failed at registration')
+            verification_sent = False
         refresh = RefreshToken.for_user(user)
         return Response(
             {
                 'user': UserSummarySerializer(user).data,
                 'email_verified': False,
+                'verification_sent': verification_sent,
                 'refresh': str(refresh),
                 'access': str(refresh.access_token),
             },
@@ -234,6 +305,13 @@ class VerifyEmailAPIView(APIView):
     permission_classes = (AllowAny,)
 
     def get(self, request, token):
+        # Kept so links sent before the switch to POST still work.
+        return self._verify(token)
+
+    def post(self, request, token):
+        return self._verify(token)
+
+    def _verify(self, token):
         verification = EmailVerificationToken.objects.filter(
             token=token,
             used_at__isnull=True,
@@ -276,8 +354,11 @@ class PasswordResetRequestAPIView(APIView):
 
     def post(self, request):
         email = str(request.data.get('email', '')).strip()
-        user = User.objects.filter(email__iexact=email, is_active=True).first()
-        if user and user.has_usable_password():
+        users = User.objects.filter(email__iexact=email, is_active=True).order_by('pk')[:5] if email else []
+        # Every account on this address gets its own link, not just the first.
+        for user in users:
+            if not user.has_usable_password():
+                continue
             uid = urlsafe_base64_encode(force_bytes(user.pk))
             token = default_token_generator.make_token(user)
             locale = profile_for(user).preferred_language
@@ -461,13 +542,20 @@ class QuestionDetailAPIView(APIView):
         queryset = Question.objects.select_related('category').prefetch_related(
             'clarifications'
         )
-        if self.request.method in ('POST', 'DELETE'):
+        if self.request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
             queryset = queryset.select_for_update(of=('self',))
+        if is_moderator(self.request.user):
+            return queryset
+        user = self.request.user
+        # Once the asker withdraws a question, the assigned team no longer
+        # sees its private wording; only the owner keeps access.
         return queryset.filter(
-            Q(owner=self.request.user)
-            | Q(assigned_scholar=self.request.user)
-            | Q(assigned_reviewer=self.request.user)
-        ) if not is_moderator(self.request.user) else queryset
+            Q(owner=user)
+            | (
+                (Q(assigned_scholar=user) | Q(assigned_reviewer=user))
+                & ~Q(status='withdrawn')
+            )
+        )
 
     def get_object(self, request, pk):
         question = self.get_queryset().filter(pk=pk).first()
@@ -493,16 +581,30 @@ class QuestionDetailAPIView(APIView):
         return self._update(request, pk, partial=True)
 
     def _update(self, request, pk, partial):
+        # Lock the row so a moderator assigning it at the same moment cannot
+        # be overwritten by this save, or assign a version being edited.
+        with transaction.atomic():
+            return self._update_locked(request, pk, partial)
+
+    def _update_locked(self, request, pk, partial):
         question = self.get_object(request, pk)
         if question is None:
             return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
         self.require_object_permission(request, question, IsQuestionOwner)
-        if question.status not in ('draft', 'rejected'):
+        # Editable until a scholar is assigned. After that the scholar is
+        # answering this exact wording; use a clarification instead.
+        if question.status not in EDITABLE_QUESTION_STATUSES:
             raise ValidationError(
-                {'detail': 'Only draft or rejected questions can be edited.'}
+                {'detail': 'A question can only be edited before a scholar is assigned.', 'code': 'workflow_conflict'}
             )
+        # Public consent and wording only change through the submit and
+        # change_consent actions, which check that redacted wording exists.
+        data = {
+            key: value for key, value in request.data.items()
+            if key in ('title', 'body', 'language', 'category')
+        }
         serializer = QuestionSerializer(
-            question, data=request.data, partial=partial, context={'request': request}
+            question, data=data, partial=partial, context={'request': request}
         )
         serializer.is_valid(raise_exception=True)
         question = serializer.save()
@@ -740,13 +842,16 @@ class ModerationReportListAPIView(APIView):
 
     def get(self, request):
         reports = Report.objects.filter(status='open').select_related(
-            'publication__approved_revision', 'reporter'
+            'publication__approved_revision__answer__question', 'reporter'
         ).order_by('created_at')[:100]
         return Response({'results': [
             {
                 'id': report.pk,
                 'publication_id': report.publication_id,
-                'title': report.publication.approved_revision.public_question_title,
+                'title': (
+                    report.publication.approved_revision.public_question_title
+                    or report.publication.approved_revision.answer.question.public_title
+                ),
                 'reason': report.reason,
                 'reporter': report.reporter.username,
                 'created_at': report.created_at,
@@ -822,9 +927,9 @@ class BookmarkListCreateAPIView(APIView):
 
     def delete(self, request, *args, **kwargs):
         publication_id = request.data.get('publication_id')
-        bookmark = self.get_queryset().filter(publication_id=publication_id).first()
-        if bookmark:
-            bookmark.delete()
+        # Not limited to public fatwas: a bookmark on a withdrawn one must
+        # still be removable.
+        Bookmark.objects.filter(user=request.user, publication_id=publication_id).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -840,17 +945,27 @@ class ScholarAssignmentListAPIView(APIView):
     permission_classes = (IsVerifiedScholar,)
 
     def get_queryset(self, user):
+        # Open assignments, plus answers this scholar published, which they
+        # can still edit (the edit goes through review again).
         return Question.objects.filter(
+            Q(status__in=ANSWERING_STATUSES)
+            | Q(status='answered', answer__author=user),
             assigned_scholar=user,
-            status__in=('assigned', 'in_progress', 'needs_clarification'),
-        ).select_related('category').prefetch_related('clarifications')
+        ).select_related('category', 'answer').prefetch_related('clarifications').order_by('-updated_at')
 
     def get(self, request, *args, **kwargs):
         questions = self.get_queryset(request.user)
-        return Response({'results': QuestionSerializer(questions, many=True, context={'request': request}).data})
+        return Response({'results': ScholarAssignmentSerializer(questions, many=True, context={'request': request}).data})
 
 
 class AnswerCreateAPIView(APIView):
+    """Save or submit the assigned scholar's answer.
+
+    While a question is open this drafts the first answer. Once it is
+    answered, the same endpoint edits the published answer: the change is
+    saved as a new revision and replaces the published text only after the
+    reviewer approves it, so the asker keeps seeing the approved answer.
+    """
     permission_classes = (IsVerifiedScholar, IsAssignedScholar)
 
     def post(self, request, *args, **kwargs):
@@ -863,23 +978,30 @@ class AnswerCreateAPIView(APIView):
         if question is None:
             return Response({'detail': 'Assignment not found.'}, status=404)
         self.check_object_permissions(request, question)
-        if question.status not in ('assigned', 'in_progress', 'needs_clarification'):
-            return Response({'detail': 'This question is not open for an answer.'}, status=409)
-        if data.get('methodology_id') and not Methodology.objects.filter(
-            pk=data['methodology_id'], is_active=True
+        methodology_id = data.get('methodology_id')
+        if methodology_id is not None and not Methodology.objects.filter(
+            pk=methodology_id, is_active=True
         ).exists():
             return Response({'detail': 'Methodology not found.'}, status=400)
         with transaction.atomic():
             question = Question.objects.select_for_update().get(pk=question.pk)
+            correcting = question.status == 'answered'
             if (
                 question.assigned_scholar_id != request.user.id
-                or question.status not in ('assigned', 'in_progress', 'needs_clarification')
+                or (question.status not in ANSWERING_STATUSES and not correcting)
             ):
                 return Response({'detail': 'This question is no longer open for an answer.'}, status=409)
-            answer, _ = Answer.objects.get_or_create(
-                question=question,
-                defaults={'author': request.user},
-            )
+            if data['action'] == 'submit_for_review' and question.assigned_reviewer_id == request.user.id:
+                return Response({'detail': 'A scholar cannot review their own answer.'}, status=403)
+            if correcting:
+                answer = Answer.objects.filter(question=question).first()
+                if answer is None or answer.approved_revision_id is None:
+                    return Response({'detail': 'There is no published answer to edit.'}, status=409)
+            else:
+                answer, _ = Answer.objects.get_or_create(
+                    question=question,
+                    defaults={'author': request.user},
+                )
             if answer.author_id != request.user.id:
                 return Response({'detail': 'This answer belongs to another scholar.'}, status=403)
             if answer.revisions.filter(status='in_review').exists():
@@ -902,7 +1024,7 @@ class AnswerCreateAPIView(APIView):
                     public_question_title=question.public_title,
                     public_question_body=question.public_body,
                     references=data.get('references', []),
-                    methodology_id=data.get('methodology_id'),
+                    methodology_id=methodology_id,
                     created_by=request.user,
                 )
             else:
@@ -910,17 +1032,32 @@ class AnswerCreateAPIView(APIView):
                 draft.references = data.get('references', draft.references)
                 if data.get('language'):
                     draft.language = data['language']
-                if data.get('methodology_id') is not None:
-                    draft.methodology_id = data['methodology_id']
-                draft.save(update_fields=('body', 'references', 'language', 'methodology_id'))
+                if methodology_id is not None:
+                    draft.methodology_id = methodology_id
+                # A draft can outlive a reassignment in which the asker set
+                # new public wording. Review requires the two to match, so
+                # always carry the question's current wording forward.
+                draft.public_question_title = question.public_title
+                draft.public_question_body = question.public_body
+                draft.save(update_fields=(
+                    'body', 'references', 'language', 'methodology_id',
+                    'public_question_title', 'public_question_body',
+                ))
             if data['action'] == 'submit_for_review':
-                if question.assigned_reviewer_id == request.user.id:
-                    return Response({'detail': 'A scholar cannot review their own answer.'}, status=403)
                 draft.status = 'in_review'
                 draft.submitted_at = timezone.now()
                 draft.save(update_fields=('status', 'submitted_at'))
-            question.status = 'in_progress'
-            question.save(update_fields=('status', 'updated_at'))
+                if correcting:
+                    notify(
+                        question.assigned_reviewer, 'review_assigned',
+                        'An edited answer is waiting for your review',
+                        reviewer_url(question.assigned_reviewer),
+                    )
+            # An answered question stays answered while a correction is in
+            # progress, so the asker and the public keep the approved text.
+            if not correcting:
+                question.status = 'in_progress'
+                question.save(update_fields=('status', 'updated_at'))
         return Response(
             {'revision_id': draft.id, 'status': draft.status},
             status=status.HTTP_201_CREATED,
@@ -931,8 +1068,10 @@ class ReviewQueueAPIView(APIView):
     permission_classes = (IsVerifiedScholar,)
 
     def get_queryset(self, user):
+        # A withdrawn question's private wording must not stay visible.
         return AnswerRevision.objects.filter(
             answer__question__assigned_reviewer=user,
+            answer__question__status__in=REVIEWABLE_STATUSES,
             status='in_review',
         ).select_related('answer__question__category', 'created_by')
 
@@ -981,8 +1120,10 @@ class ReviewActionAPIView(APIView):
             if revision.status != 'in_review':
                 return Response({'detail': 'This revision is no longer awaiting review.'}, status=409)
             question = Question.objects.select_for_update().get(pk=revision.answer.question_id)
-            if question.status not in ('in_progress', 'needs_clarification'):
+            if question.status not in REVIEWABLE_STATUSES:
                 return Response({'detail': 'This question is no longer open for review.'}, status=409)
+            # An answered question under review is an edit of its published answer.
+            correcting = question.status == 'answered'
             if question.is_public and (
                 not revision.public_question_title or not revision.public_question_body
                 or revision.public_question_title != question.public_title
@@ -1017,17 +1158,28 @@ class ReviewActionAPIView(APIView):
                 )
                 publication.approved_revision = revision
                 publication.slug = f'{slugify(title)[:220] or "fatwa"}-{revision.id}'
-                publication.visibility = visibility
+                # An edit does not undo a moderator's withdrawal; republishing
+                # a withdrawn fatwa stays a moderation decision.
+                if not (correcting and publication.visibility == 'withdrawn'):
+                    publication.visibility = visibility
+                    publication.withdrawn_at = None
                 publication.published_at = timezone.now()
-                publication.withdrawn_at = None
                 publication.save(update_fields=('approved_revision', 'slug', 'visibility', 'published_at', 'withdrawn_at'))
                 question.status = 'answered'
                 question.save(update_fields=('status', 'updated_at'))
-                notify(question.owner, 'answer_released', 'Your answer is ready', f'/questions/{question.id}/')
+                if correcting:
+                    notify(question.owner, 'answer_updated', 'The answer to your question was updated', asker_url(question.owner))
+                else:
+                    notify(question.owner, 'answer_released', 'Your answer is ready', asker_url(question.owner))
             elif decision == 'changes_requested':
-                question.status = 'in_progress'
-                question.save(update_fields=('status', 'updated_at'))
-                notify(revision.created_by, 'answer_changes_requested', 'Your answer needs changes', f'/scholar/questions/{question.id}/')
+                if not correcting:
+                    question.status = 'in_progress'
+                    question.save(update_fields=('status', 'updated_at'))
+                notify(revision.created_by, 'answer_changes_requested', 'Your answer needs changes', scholar_url(revision.created_by))
+            elif correcting:
+                # Rejecting an edit keeps the published answer and the
+                # assignment; only the proposed change is discarded.
+                notify(revision.created_by, 'answer_edit_rejected', 'Your edit to a published answer was not approved', scholar_url(revision.created_by))
             else:
                 question.status = 'rejected'
                 question.assigned_scholar = None
@@ -1037,7 +1189,7 @@ class ReviewActionAPIView(APIView):
                     'status', 'assigned_scholar', 'assigned_reviewer',
                     'assigned_at', 'updated_at',
                 ))
-                notify(question.owner, 'question_rejected', 'Your question has an update', f'/questions/{question.id}/')
+                notify(question.owner, 'question_rejected', 'Your question has an update', asker_url(question.owner))
         return Response({'decision': decision, 'revision_id': revision.id})
 
 
@@ -1058,6 +1210,7 @@ class AssignQuestionAPIView(APIView):
             ).first()
             if question is None:
                 return Response({'detail': 'Question is not available for assignment.', 'code': 'workflow_conflict'}, status=409)
+            retire_pending_reviews(question)
             question.assigned_scholar = scholar
             question.assigned_reviewer = reviewer
             question.assigned_at = timezone.now()
@@ -1071,8 +1224,8 @@ class AssignQuestionAPIView(APIView):
                 object_id=str(question.id),
                 metadata={'scholar_id': scholar.id, 'reviewer_id': reviewer.id},
             )
-            notify(scholar, 'question_assigned', 'A question has been assigned to you', f'/scholar/questions/{question.id}/')
-            notify(reviewer, 'review_assigned', 'A review has been assigned to you', '/reviews/')
+            notify(scholar, 'question_assigned', 'A question has been assigned to you', scholar_url(scholar))
+            notify(reviewer, 'review_assigned', 'A review has been assigned to you', reviewer_url(reviewer))
         return Response({'question': QuestionSerializer(question, context={'request': request}).data})
 
 
@@ -1103,7 +1256,9 @@ class ScholarModerationActionAPIView(APIView):
         note = serializer.validated_data.get('note', '').strip()
 
         with transaction.atomic():
-            scholar = ScholarProfile.objects.select_for_update().select_related(
+            # Lock only the profile row: Postgres cannot lock the nullable
+            # side of the outer join that user__userprofile needs.
+            scholar = ScholarProfile.objects.select_for_update(of=('self',)).select_related(
                 'user', 'user__userprofile'
             ).filter(user_id=user_id).first()
             if scholar is None:
@@ -1127,6 +1282,10 @@ class ScholarModerationActionAPIView(APIView):
                 scholar.is_suspended = False
                 scholar.verification_note = ''
 
+            released = []
+            if action in ('suspend', 'reject'):
+                released = release_assignments(scholar.user)
+
             scholar.save(update_fields=(
                 'verification_status', 'verification_note', 'verified_by',
                 'verified_at', 'is_suspended', 'updated_at',
@@ -1136,7 +1295,7 @@ class ScholarModerationActionAPIView(APIView):
                 event_type=f'scholar_profile_{action}',
                 object_type='scholar_profile',
                 object_id=str(scholar.pk),
-                metadata={'user_id': scholar.user_id, 'note': note},
+                metadata={'user_id': scholar.user_id, 'note': note, 'released_question_ids': released},
             )
 
         return Response({'scholar': ScholarModerationSerializer(scholar).data})
