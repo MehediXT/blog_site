@@ -141,6 +141,30 @@ export type Question = {
     references: string[];
     methodology: string | null;
   } | null;
+  /** Only on scholar assignments: this scholar's latest revision. */
+  my_answer?: ScholarRevision | null;
+  /** Only on scholar assignments: reviewer decisions, newest first. */
+  review_feedback?: ReviewFeedback[];
+};
+
+export type ScholarRevision = {
+  revision_id: number;
+  revision_number: number;
+  status: 'draft' | 'in_review' | 'changes_requested' | 'approved' | 'rejected';
+  body: string;
+  language: string;
+  references: string[];
+  methodology_id: number | null;
+  submitted_at: string | null;
+  /** True when this revision is the answer the public currently sees. */
+  published: boolean;
+};
+
+export type ReviewFeedback = {
+  revision_number: number;
+  decision: 'approved' | 'changes_requested' | 'rejected';
+  feedback: string;
+  created_at: string;
 };
 
 export type ReviewItem = {
@@ -157,6 +181,7 @@ type AuthResponse = {
   refresh: string;
   user: User;
   email_verified?: boolean;
+  verification_sent?: boolean;
 };
 
 export type ApiFailure = Error & { code?: string; status?: number; fields?: Record<string, unknown> };
@@ -177,9 +202,13 @@ const serverApiOrigin = normalizeApiOrigin(
   process.env.API_ORIGIN || process.env.NEXT_PUBLIC_API_ORIGIN
 );
 
-const publicApiOrigin = normalizeApiOrigin(
-  process.env.NEXT_PUBLIC_API_ORIGIN
-);
+// In the browser, call /api on the page's own origin unless a public API URL
+// was set at build time. Caddy (Docker) and the Next.js rewrite (other hosts)
+// both forward /api to Django, so this works wherever the site is deployed and
+// never sends visitors to a hard-coded production domain or a Docker-only name.
+const publicApiOrigin = process.env.NEXT_PUBLIC_API_ORIGIN
+  ? normalizeApiOrigin(process.env.NEXT_PUBLIC_API_ORIGIN)
+  : '';
 
 function apiUrl(path: string) {
   const origin =
@@ -266,6 +295,11 @@ async function refreshAccessToken() {
     body: JSON.stringify({ refresh }),
   });
   if (!response.ok) {
+    // Another tab may have rotated the shared refresh token first, which
+    // blacklists the one this tab sent. Its new tokens are already saved, so
+    // use them instead of signing every tab out.
+    const current = storedRefreshToken();
+    if (current && current !== refresh) return storedAccessToken();
     clearAuth();
     return null;
   }
@@ -414,6 +448,26 @@ export async function createQuestion(payload: {
     body: JSON.stringify(payload),
   });
   return response.question;
+}
+
+/** Edit a question's own wording. Allowed until a scholar is assigned. */
+export async function updateQuestion(id: number, payload: {
+  title?: string;
+  body?: string;
+  language?: string;
+  category?: string | null;
+}) {
+  const response = await clientRequest<{ question: Question }>(`/me/questions/${id}/`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return response.question;
+}
+
+export async function verifyEmail(token: string) {
+  return clientRequest<{ verified: boolean }>(`/auth/verify-email/${encodeURIComponent(token)}/`, {
+    method: 'POST',
+  });
 }
 
 export async function getScholarAssignments() {
